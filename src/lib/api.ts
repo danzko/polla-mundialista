@@ -1,5 +1,6 @@
 "use server";
 
+import { buildTies, tieLockMs, validPick, type Picks } from "@/lib/ucl-bracket";
 import { cache } from "react";
 import { headers, cookies } from "next/headers";
 import type { EmailOtpType } from "@supabase/supabase-js";
@@ -9,7 +10,7 @@ import type {
   SessionUser, Team, MatchView, LeagueSummary, LeagueDetail,
   BonusView, ActionResult, Locale, MatchStage, LeaderboardRow,
   LeagueMemberView, MatchPickRow, LiveScore, LiveScoresPayload,
-  BracketView, BracketMatchView, BracketComparison, BracketPeer,
+  BracketView, BracketMatchView, BracketNodeView, BracketComparison, BracketPeer,
   UnifiedLeaderboardEntry, LeaderboardData,
   StatsData, TitleRaceRow, BootRaceRow, PickShare, Tournament,
   SeasonHub, NextMatchday, HonorsEntry, MatchdayBoard,
@@ -113,6 +114,35 @@ async function advancementWeights(supabase: any, tournamentId: string): Promise<
   const w: Record<number, number> = {};
   for (const n of data ?? []) if (n.advance_points > 0) w[n.match_number] = n.advance_points;
   return w;
+}
+
+/** A tournament's knockout tree plus its fixtures and results (no user picks). */
+async function loadBracketTree(supabase: any, tournamentId: string): Promise<{ nodes: BracketNodeView[]; matches: BracketMatchView[] }> {
+  const [{ data: nodeRows, error: nErr }, { data: rows, error: mErr }] = await Promise.all([
+    supabase.from("bracket_nodes").select("match_number, round, home_ref, away_ref, advance_points").eq("tournament_id", tournamentId),
+    supabase.from("matches")
+      .select("id, match_number, stage, kickoff_at, home_team_id, away_team_id, leg, tie_number, match_results(home_score, away_score, advanced_team_id)")
+      .eq("tournament_id", tournamentId)
+      .not("stage", "in", '("group","league")')
+      .order("match_number", { ascending: true }),
+  ]);
+  if (nErr || mErr) throw nErr ?? mErr;
+  return {
+    nodes: (nodeRows ?? []).map((n: any) => ({
+      matchNumber: n.match_number, round: n.round, homeRef: n.home_ref, awayRef: n.away_ref, points: n.advance_points,
+    })),
+    matches: (rows ?? []).map((m: any) => {
+      const r = Array.isArray(m.match_results) ? m.match_results[0] : m.match_results;
+      return {
+        matchId: m.id, matchNumber: m.match_number, stage: m.stage as MatchStage, kickoffAt: m.kickoff_at,
+        homeTeamId: m.home_team_id, awayTeamId: m.away_team_id,
+        myAdvancerTeamId: null, myHomeScore: null, myAwayScore: null,
+        leg: m.leg ?? null, tieNumber: m.tie_number ?? null,
+        score: r ? { home: r.home_score, away: r.away_score } : null,
+        advancedTeamId: r?.advanced_team_id ?? null,
+      };
+    }),
+  };
 }
 
 function mapTeam(t: any): Team {
@@ -699,19 +729,14 @@ export async function changeDisplayName(input: { name: string }): Promise<Action
  * later-round participants from the player's advancers via the bracket tree.
  */
 export async function getBracket(): Promise<BracketView> {
-  const empty: BracketView = { lockAt: null, locked: false, fullyUnlocked: false, matches: [] };
+  const empty: BracketView = { nodes: [], lockAt: null, locked: false, fullyUnlocked: false, matches: [] };
   try {
     const supabase = await createClient();
     const { data: { user } } = await supabase.auth.getUser();
     if (!user) return empty;
 
     const tournament = await getCurrentTournament();
-    const { data: matchRows } = await supabase
-      .from("matches")
-      .select("id, match_number, stage, kickoff_at, home_team_id, away_team_id")
-      .eq("tournament_id", tournament.id)
-      .not("stage", "in", '("group","league")')
-      .order("match_number", { ascending: true });
+    const { nodes, matches: koMatches } = await loadBracketTree(supabase, tournament.id);
 
     const { data: picks } = await supabase
       .from("bracket_picks")
@@ -736,22 +761,17 @@ export async function getBracket(): Promise<BracketView> {
     const fullyUnlocked = fu === true;
     const locked = fullyUnlocked ? false : lockAt != null && Date.now() >= new Date(lockAt).getTime();
 
-    const matches: BracketMatchView[] = (matchRows ?? []).map((m) => {
-      const p = pickByMatch.get(m.id);
+    const matches: BracketMatchView[] = koMatches.map((m) => {
+      const p = pickByMatch.get(m.matchId);
       return {
-        matchId: m.id,
-        matchNumber: m.match_number,
-        stage: m.stage as MatchStage,
-        kickoffAt: m.kickoff_at,
-        homeTeamId: m.home_team_id,
-        awayTeamId: m.away_team_id,
+        ...m,
         myAdvancerTeamId: p?.advancer_team_id ?? null,
         myHomeScore: p?.home_score ?? null,
         myAwayScore: p?.away_score ?? null,
       };
     });
 
-    return { lockAt, locked, fullyUnlocked, matches };
+    return { nodes, lockAt, locked, fullyUnlocked, matches };
   } catch (err) {
     console.error("Error in getBracket:", err);
     return empty;
@@ -783,6 +803,14 @@ export async function getLeagueBrackets(): Promise<BracketComparison> {
     const revealAt = tournament.bracketDeadline ?? (firstKo?.kickoff_at as string | undefined) ?? null;
     if (!revealAt || Date.now() < new Date(revealAt).getTime()) return empty;
     const WEIGHTS = await advancementWeights(supabase, tournament.id);
+    // Without a one-shot deadline picks are revealed tie by tie as each locks.
+    // RLS enforces it for players; this also keeps open picks from the superadmin.
+    const tree = await loadBracketTree(supabase, tournament.id);
+    const deadlineMs = tournament.bracketDeadline ? new Date(tournament.bracketDeadline).getTime() : Infinity;
+    const revealed = new Set(
+      [...buildTies(tree.nodes, tree.matches).values()]
+        .filter((tie) => Date.now() >= tieLockMs(tie, deadlineMs)).map((tie) => tie.number)
+    );
 
     // League-union scope (live leagues only), identical to the pick strips.
     const { data: myLeagues } = await supabase
@@ -855,6 +883,7 @@ export async function getLeagueBrackets(): Promise<BracketComparison> {
       for (const row of data) {
         const mn = numById.get(row.match_id);
         if (mn == null) continue;
+        if (row.user_id !== user.id && !revealed.has(mn)) continue;
         const map = advByUser.get(row.user_id) ?? {};
         map[mn] = (row.advancer_team_id as string | null) ?? null;
         advByUser.set(row.user_id, map);
@@ -1315,38 +1344,51 @@ export async function submitBracket(input: {
       }
     }
 
-    // Per-match lock: only persist picks for knockout games still open
-    // (now < min(entry deadline, kickoff - 15m)). Locked games (e.g. match 73
-    // once it nears kickoff) are skipped so one closed game can't fail the
-    // whole save — RLS enforces the same rule as a backstop.
     const ids = input.picks.map((p) => p.matchId);
-    const { data: kmatches } = await supabase
-      .from("matches")
-      .select("id, kickoff_at, stage, is_voided, tournament_id")
-      .in("id", ids);
-    const tournamentId = (kmatches?.[0]?.tournament_id as string | undefined) ?? null;
+    const { data: anyMatch } = await supabase
+      .from("matches").select("tournament_id").in("id", ids).limit(1).maybeSingle();
+    const tournamentId = (anyMatch?.tournament_id as string | undefined) ?? null;
     if (!tournamentId) return { ok: true, data: undefined };
     // Effective per-user deadline (honors admin grace); RLS is the real backstop.
-    // 'infinity' (no one-shot deadline) → per-match kickoff locks only.
+    // 'infinity' (no one-shot deadline) → per-tie kickoff locks only.
     const { data: effDeadline } = await supabase.rpc("bracket_deadline", { p_tournament: tournamentId });
     const effIso = finiteIso(effDeadline);
     const deadlineMs = effIso ? new Date(effIso).getTime() : Infinity;
     // A per-user full unlock (admin grace) reopens every knockout game — even
     // ones already kicked off — until it expires. RLS mirrors this exactly.
     const { data: fu } = await supabase.rpc("bracket_fully_unlocked", { p_tournament: tournamentId });
-    const fullyUnlocked = fu === true;
     const nowMs = Date.now();
+
+    // Unchanged picks on locked ties are skipped; only open ties are written.
+    const tree = await loadBracketTree(supabase, tournamentId);
+    const ties = buildTies(tree.nodes, tree.matches);
+    const tieByMatchId = new Map([...ties.values()].map((tie) => [tie.deciding.matchId, tie]));
     const openIds = new Set(
-      (kmatches ?? [])
-        .filter(
-          (m) =>
-            !(LEAGUE_STAGES as readonly string[]).includes(m.stage) &&
-            !m.is_voided &&
-            (fullyUnlocked ||
-              nowMs < Math.min(deadlineMs, new Date(m.kickoff_at).getTime() - LOCK_BEFORE_KICKOFF_MS))
-        )
-        .map((m) => m.id)
+      [...ties.values()].filter((tie) => fu === true || nowMs < tieLockMs(tie, deadlineMs)).map((tie) => tie.deciding.matchId)
     );
+
+    // Every pick must be a team that can actually be in that tie, given the
+    // real results and the player's own earlier picks.
+    const { data: saved } = await supabase
+      .from("bracket_picks").select("match_id, advancer_team_id").eq("user_id", user.id)
+      .in("match_id", [...tieByMatchId.keys()]);
+    const merged: Picks = {};
+    for (const p of saved ?? []) merged[tieByMatchId.get(p.match_id)!.number] = p.advancer_team_id;
+    // A changed pick on a closed tie must fail loudly, never look saved.
+    for (const p of input.picks) {
+      const tie = tieByMatchId.get(p.matchId);
+      if (!tie) return { ok: false, error: "Partido inválido / Invalid match" };
+      if (!openIds.has(p.matchId) && (merged[tie.number] ?? null) !== (p.advancerTeamId ?? null)) {
+        return { ok: false, error: "Ese cruce ya cerró / That tie is locked" };
+      }
+    }
+    for (const p of input.picks) if (openIds.has(p.matchId)) merged[tieByMatchId.get(p.matchId)!.number] = p.advancerTeamId;
+    for (const p of input.picks) {
+      if (!openIds.has(p.matchId) || !p.advancerTeamId) continue;
+      if (!validPick(ties, merged, tieByMatchId.get(p.matchId)!.number)) {
+        return { ok: false, error: "Ese equipo no está en ese cruce / That team isn't in that tie" };
+      }
+    }
 
     const rows = input.picks
       .filter((p) => openIds.has(p.matchId))

@@ -101,9 +101,23 @@ export interface BracketMatchView {
   myAdvancerTeamId: string | null;
   myHomeScore: number | null;
   myAwayScore: number | null;
+  leg: number | null;        // 1 / 2 for two-legged ties, null for single games
+  tieNumber: number | null;  // groups the two legs of a tie
+  score: { home: number; away: number } | null; // recorded result
+  advancedTeamId: string | null; // real advancer (deciding match only)
+}
+
+/** One tie of the knockout tree (bracket_nodes), keyed by its deciding match. */
+export interface BracketNodeView {
+  matchNumber: number;
+  round: string;
+  homeRef: string;           // 'W153' feed, or a seed label ('S1/2')
+  awayRef: string;
+  points: number;
 }
 
 export interface BracketView {
+  nodes: BracketNodeView[];
   lockAt: string | null;     // first R32 kickoff
   locked: boolean;
   fullyUnlocked: boolean;    // per-user admin grace: edit ANY knockout game (even started) until it expires

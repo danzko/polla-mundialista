@@ -21,8 +21,14 @@ lock moments read from `tournaments`. Fixed ids: WC
 Every read/write in `src/lib/api.ts` is scoped via `getCurrentTournament()`
 (cookie `t` = slug → active → newest); the shell shows `TournamentTabs`.
 UCL seed: `scripts/seed-ucl.ts` (36 clubs + 144 league-phase fixtures from
-ESPN, `uefa.champions`). UCL bracket (16-team tree, two-leg ties via
-`matches.tie_number`/`leg`) is phase 2 after the play-off draw (late Jan 2027).
+ESPN, `uefa.champions`). UCL bracket (Dec 2026): `UclBracket.tsx` + pure logic in `src/lib/ucl-bracket.ts`,
+two-leg ties via `matches.tie_number`/`leg`, matches 145-189, tree seeded by
+migration 0035. Picks live on the deciding match (leg 2); a tie locks 15 min
+before its FIRST leg and rivals' picks appear then. `/bracket` shows
+`BracketPreview` until fixtures exist: run `scripts/seed-ucl-knockouts.ts --half ...`
+after the play-off draw (late Jan 2027) and again after the R16 draw (late Feb).
+The WC `BracketBoard.tsx` is archive-only. Preview states:
+`/es/design-preview?screen=llave&tab=playoff|octavos|avanzada` (dev only).
 Hall of Fame at `/hall`; season hub on the dashboard. The World Cup notes below
 remain accurate for tournament #1.
 

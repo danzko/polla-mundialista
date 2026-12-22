@@ -119,16 +119,19 @@ export function MatchesFilterView({
     for (const m of feed) {
       (byDay[keyOf(m)] ??= []).push(m);
     }
-    return { dayKeys: Object.keys(byDay).sort(), matchesByDay: byDay, groupMatches: feed };
+    // Insertion order = kickoff order. (Sorting keys would put knockout dates
+    // like '2027-02-16' ahead of 'md01'.)
+    return { dayKeys: Object.keys(byDay), matchesByDay: byDay, groupMatches: feed };
   }, [matches, keyOf]);
 
   // Knockout fixtures whose teams aren't set yet (future rounds) — shown
   // read-only in the collapsed block until their matchups resolve.
+  // (Champions League: skipped, their dates are provisional; the Bracket shows them.)
   const knockoutMatches = React.useMemo(
-    () => matches
+    () => hasMatchdays ? [] : matches
       .filter(m => !(LEAGUE_STAGES as readonly string[]).includes(m.stage) && (!m.homeTeam || !m.awayTeam))
       .sort((a, b) => new Date(a.kickoffAt).getTime() - new Date(b.kickoffAt).getTime()),
-    [matches]
+    [matches, hasMatchdays]
   );
 
   const todayKey = mounted ? localDayKey(new Date().toISOString()) : null;
