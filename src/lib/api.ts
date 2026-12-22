@@ -794,23 +794,21 @@ export async function getLeagueBrackets(): Promise<BracketComparison> {
     if (!user) return empty;
 
     const tournament = await getCurrentTournament();
-    // Only reveal once the bracket deadline has passed (RLS enforces the same).
-    // A tournament with per-match locks only (no one-shot deadline) reveals
-    // once its first knockout game has kicked off.
-    const { data: firstKo } = await supabase
-      .from("matches").select("kickoff_at").eq("tournament_id", tournament.id)
-      .not("stage", "in", '("group","league")').order("kickoff_at", { ascending: true }).limit(1).maybeSingle();
-    const revealAt = tournament.bracketDeadline ?? (firstKo?.kickoff_at as string | undefined) ?? null;
-    if (!revealAt || Date.now() < new Date(revealAt).getTime()) return empty;
-    const WEIGHTS = await advancementWeights(supabase, tournament.id);
-    // Without a one-shot deadline picks are revealed tie by tie as each locks.
-    // RLS enforces it for players; this also keeps open picks from the superadmin.
-    const tree = await loadBracketTree(supabase, tournament.id);
-    const deadlineMs = tournament.bracketDeadline ? new Date(tournament.bracketDeadline).getTime() : Infinity;
+    // Picks are revealed tie by tie as each locks (all of them at the bracket
+    // deadline). RLS enforces it for players; this also keeps open picks from
+    // the superadmin, who can read every row.
+    const [WEIGHTS, tree, { data: effDeadline }] = await Promise.all([
+      advancementWeights(supabase, tournament.id),
+      loadBracketTree(supabase, tournament.id),
+      supabase.rpc("bracket_deadline", { p_tournament: tournament.id }),
+    ]);
+    const deadlineIso = finiteIso(effDeadline);
+    const deadlineMs = deadlineIso ? new Date(deadlineIso).getTime() : Infinity;
     const revealed = new Set(
       [...buildTies(tree.nodes, tree.matches).values()]
         .filter((tie) => Date.now() >= tieLockMs(tie, deadlineMs)).map((tie) => tie.number)
     );
+    if (revealed.size === 0) return empty;
 
     // League-union scope (live leagues only), identical to the pick strips.
     const { data: myLeagues } = await supabase

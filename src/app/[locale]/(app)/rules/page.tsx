@@ -93,8 +93,8 @@ export default async function RulesPage({ params }: RulesPageProps) {
         <p className="text-[13px] text-amber-500 font-semibold mt-2">
           ⏰ {ucl
             ? (es
-                ? 'La Llave se abre tras el sorteo de los play-offs (finales de enero). Cada eliminatoria se cierra 15 min antes de su partido de ida.'
-                : 'The Bracket opens after the play-off draw (late January). Each tie locks 15 min before its first leg.')
+                ? 'La Llave se abre tras el sorteo de los play-offs (finales de enero). Cada play-off se cierra 15 min antes de su partido de ida. De octavos al campeón se llena todo tras el sorteo de octavos (finales de febrero) y se cierra de una vez, 15 min antes del primer partido de octavos.'
+                : 'The Bracket opens after the play-off draw (late January). Each play-off tie locks 15 min before its first leg. From the round of 16 to the champion, you fill in everything after the round of 16 draw (late February), and it all locks at once 15 min before the first round of 16 game.')
             : (es
                 ? 'La Llave se llena en una sola ventana antes de la primera eliminatoria; un partido que empiece antes se cierra a su hora de inicio.'
                 : 'The Bracket is filled in one window before the first knockout game; a game that kicks off sooner closes at its start.')}

@@ -1,7 +1,7 @@
 // Development-only bracket states for /design-preview?screen=llave&tab=...
 //   playoff   play-off draw made, round-of-16 seeds not drawn yet
 //   octavos   round of 16 drawn, everything open
-//   avanzada  quarter-finals under way: hits, misses, a knocked-out pick, rivals
+//   avanzada  quarter-finals under way, bracket closed: hits, misses, knocked-out picks, rivals
 import type { BracketComparison, BracketMatchView, BracketNodeView, BracketView, Team } from '@/lib/types';
 
 const T = (code: string, name: string, id: number): Team => ({
@@ -35,7 +35,7 @@ export function mockBracket(state: string): { bracket: BracketView; comparison: 
   const at = (days: number, h = 20) => { const d = new Date(Date.now() + days * 86_400_000); d.setUTCHours(h, 0, 0, 0); return d.toISOString(); };
   const start = late ? -50 : drawn ? -20 : 12;
   const mine: Record<number, string> = late
-    ? { 153: 'MUN', 154: 'GAL', 155: 'MAN', 156: 'MNC', 157: 'ATM', 158: 'AVL', 159: 'ROM', 160: 'SCP', 169: 'RMA', 170: 'ARS', 171: 'PSG', 172: 'MNC', 173: 'BAR', 174: 'LIV', 175: 'FEY', 176: 'SCP', 181: 'RMA', 183: 'BAR', 187: 'PSG' }
+    ? { 153: 'MUN', 154: 'GAL', 155: 'MAN', 156: 'MNC', 157: 'ATM', 158: 'AVL', 159: 'ROM', 160: 'SCP', 169: 'RMA', 170: 'ARS', 171: 'PSG', 172: 'MNC', 173: 'BAR', 174: 'LIV', 175: 'FEY', 176: 'SCP', 181: 'RMA', 182: 'PSG', 183: 'BAR', 184: 'FEY', 187: 'PSG', 188: 'BAR', 189: 'PSG' }
     : drawn ? { 153: 'MUN', 154: 'GAL', 155: 'INT', 169: 'RMA', 170: 'ARS', 171: 'PSG' } : { 153: 'MUN', 154: 'GAL' };
   const matches: BracketMatchView[] = [];
   const tie = (first: number, second: number, n: number, day: number, h: string | null, a: string | null, win: string | null, live = false) => {
@@ -48,14 +48,14 @@ export function mockBracket(state: string): { bracket: BracketView; comparison: 
   // Quarter-finals: two ties have played their first leg, two are still open.
   [0, 1, 2, 3].forEach((q) => tie(177 + q, 181 + q, 17 + q, late ? (q % 2 ? 2 : -2) : start + 50, late ? R16_WIN[2 * q] : null, late ? R16_WIN[2 * q + 1] : null, null, late && q % 2 === 0));
   [0, 1].forEach((h) => tie(185 + h, 187 + h, 21 + h, start + 72, null, null, null));
-  matches.push({ matchId: 'm189', matchNumber: 189, stage: 'final', leg: null, tieNumber: null, kickoffAt: at(start + 110), homeTeamId: null, awayTeamId: null, myAdvancerTeamId: null, myHomeScore: null, myAwayScore: null, score: null, advancedTeamId: null });
+  matches.push({ matchId: 'm189', matchNumber: 189, stage: 'final', leg: null, tieNumber: null, kickoffAt: at(start + 110), homeTeamId: null, awayTeamId: null, myAdvancerTeamId: mine[189] ?? null, myHomeScore: null, myAwayScore: null, score: null, advancedTeamId: null });
 
   const actual: Record<number, string> = {};
   for (const m of matches) if (m.advancedTeamId) actual[m.matchNumber] = m.advancedTeamId;
   const peer = (userId: string, displayName: string, points: number, advancers: Record<number, string>, isMe = false) =>
     ({ userId, displayName, isMe, advancers, points, correctPicks: 0, alivePicks: 0, championTeamId: null, bootPick: null, ballPick: null });
   return {
-    bracket: { nodes: NODES, lockAt: null, locked: false, fullyUnlocked: false, matches },
+    bracket: { nodes: NODES, lockAt: new Date(new Date(at(start + 22)).getTime() - 900_000).toISOString(), locked: late, fullyUnlocked: false, matches },
     comparison: drawn ? {
       available: true, actualAdvancers: actual, eliminatedTeamIds: [],
       peers: [

@@ -7,9 +7,13 @@
 --   * bracket_tie_lock(): a tie locks 15 min before its FIRST leg. The old
 --     policies used the deciding match's own kickoff, which for two legs meant
 --     you could still pick after watching leg 1.
+--   * the WHOLE bracket closes 15 min before the first R16 game (owner decision
+--     Dec 22 2026), so nobody can wait and pick the champion before the final.
+--     Derived from the real kickoffs, so it follows the fixture list. Play-off
+--     ties still close one by one before that.
 --   * bracket picks become visible to others tie by tie, once that tie locks.
---     (The old rule waited for bracket_deadline, which is infinity here, so
---     nobody's picks would ever have been revealed.)
+--     (The old rule waited for bracket_deadline, even for play-off ties that
+--     had already been played.)
 --   * leg 1 never records an advancer (the ESPN sync stamps the winner of any
 --     completed knockout game).
 --   * propagate_bracket() also fills leg 1, with home/away swapped.
@@ -33,6 +37,21 @@ select 'a0000000-0000-4000-8000-000000002627', n, r, h, a, w from (values
   (189,'final','W187','W188',55)
 ) as t(n,r,h,a,w)
 on conflict (tournament_id, match_number) do nothing;
+
+-- As in 0031, plus the R16 default when a tournament has no explicit deadline.
+-- (The World Cup has one, so it is unaffected.)
+create or replace function public.bracket_deadline(p_tournament uuid)
+  returns timestamptz language sql stable security definer
+  set search_path to 'public','pg_temp' as $$
+  select greatest(
+    coalesce(
+      (select t.bracket_deadline from public.tournaments t where t.id = p_tournament),
+      (select min(m.kickoff_at) - interval '15 minutes' from public.matches m
+       where m.tournament_id = p_tournament and m.stage::text = 'r16' and not m.is_voided),
+      timestamptz 'infinity'),
+    coalesce((select o.deadline from public.bracket_deadline_override o
+              where o.user_id = auth.uid() and o.tournament_id = p_tournament), timestamptz '-infinity'));
+$$;
 
 create or replace function public.bracket_tie_lock(p_match uuid)
   returns timestamptz language sql stable security definer

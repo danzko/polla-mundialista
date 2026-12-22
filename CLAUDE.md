@@ -24,7 +24,9 @@ UCL seed: `scripts/seed-ucl.ts` (36 clubs + 144 league-phase fixtures from
 ESPN, `uefa.champions`). UCL bracket (Dec 2026): `UclBracket.tsx` + pure logic in `src/lib/ucl-bracket.ts`,
 two-leg ties via `matches.tie_number`/`leg`, matches 145-189, tree seeded by
 migration 0035. Picks live on the deciding match (leg 2); a tie locks 15 min
-before its FIRST leg and rivals' picks appear then. `/bracket` shows
+before its FIRST leg, and the WHOLE bracket locks 15 min before the first R16
+game (owner decision Dec 22 2026; derived in `bracket_deadline()`); rivals'
+picks appear as ties lock. `/bracket` shows
 `BracketPreview` until fixtures exist: run `scripts/seed-ucl-knockouts.ts --half ...`
 after the play-off draw (late Jan 2027) and again after the R16 draw (late Feb).
 The WC `BracketBoard.tsx` is archive-only. Preview states:

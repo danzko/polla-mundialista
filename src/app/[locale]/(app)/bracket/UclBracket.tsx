@@ -26,8 +26,9 @@ type Status = 'hit' | 'miss' | null;
 
 /**
  * Champions League bracket: tap who advances in each two-legged tie. Picks save
- * as you tap. A tie closes 15 min before its first leg; rivals' picks for it
- * appear from then on.
+ * as you tap. A play-off tie closes 15 min before its first leg; everything else
+ * closes at once when the round of 16 starts (lockAt). Rivals' picks for a tie
+ * appear once it closes.
  */
 export function UclBracket({ bracket, comparison, teams, locale }: {
   bracket: BracketView;
@@ -131,7 +132,7 @@ export function UclBracket({ bracket, comparison, teams, locale }: {
   const roundIdx = byRound.findIndex((r) => r.id === roundId);
   const round = byRound[roundIdx];
   const nextRound = byRound[roundIdx + 1];
-  const pickedIn = (r: (typeof byRound)[number]) => r.ties.filter((t) => validPick(ties, picks, t.number) || statusOf(t) === 'hit').length;
+  const pickedIn = (r: (typeof byRound)[number]) => r.ties.filter((t) => (isLocked(t) ? picks[t.number] : validPick(ties, picks, t.number))).length;
 
   // ---- labels ----
   const name = (id: string) => {
@@ -151,9 +152,16 @@ export function UclBracket({ bracket, comparison, teams, locale }: {
   const fmt = (iso: string | number, o: Intl.DateTimeFormatOptions) =>
     new Date(iso).toLocaleString(es ? 'es-CO' : 'en-US', { timeZone: 'America/New_York', ...o })
       .replace(/\s/g, ' '); // server and browser disagree on narrow spaces
+  const lockText = (ms: number) => fmt(ms, { weekday: 'short', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' }) + ' ET';
   const day = (iso: string) => fmt(iso, { day: 'numeric', month: 'short' }).replace(/\bde\b|\./g, '').replace(/\s+/g, ' ');
 
-  const champion = validPick(ties, picks, byRound[4].ties[0]?.number ?? 0);
+  const final = byRound[4].ties[0];
+  const champion = final ? picks[final.number] ?? null : null;
+  const championOut = !!champion && !validPick(ties, picks, final.number);
+  const r16Drawn = byRound[1].ties.some((t) => t.deciding.homeTeamId && t.deciding.awayTeamId);
+  const closesAll = bracket.fullyUnlocked || now >= deadlineMs ? null
+    : r16Drawn && bracket.lockAt ? (es ? `Toda la llave cierra ${lockText(deadlineMs)}.` : `The whole bracket closes ${lockText(deadlineMs)}.`)
+    : (es ? 'Toda la llave cierra cuando empiecen los octavos.' : 'The whole bracket closes when the round of 16 starts.');
   const points = (peer ?? me)?.points ?? 0;
   const anyDecided = reached.size > 0;
 
@@ -169,8 +177,10 @@ export function UclBracket({ bracket, comparison, teams, locale }: {
             </h1>
             <p className="mt-1.5 text-sm text-blue-100/80">
               {peer ? (es ? `La llave de ${peer.displayName}.` : `${peer.displayName}'s bracket.`)
+                : final && isLocked(final) ? (es ? 'La llave ya cerró. A sufrir.' : 'The bracket is closed. Enjoy the ride.')
                 : (es ? 'Toca quién avanza. Se guarda solo.' : 'Tap who advances. It saves itself.')}
             </p>
+            {closesAll && <p className="mt-1 text-sm font-semibold text-white">{closesAll}</p>}
             <Link href={`/${locale}/rules`} className="mt-1 inline-flex min-h-8 items-center gap-1 text-xs font-semibold text-blue-200">
               <HelpCircle className="h-3.5 w-3.5" aria-hidden />{es ? 'Cómo se puntúa' : 'How scoring works'}
             </Link>
@@ -181,11 +191,11 @@ export function UclBracket({ bracket, comparison, teams, locale }: {
             </div>
             {champion ? (
               <div className="mt-1 flex items-center justify-end gap-2">
-                <span className="truncate text-lg font-bold">{name(champion)}</span>
+                <span className={cn('truncate text-lg font-bold', championOut && 'text-blue-100/60 line-through')}>{name(champion)}</span>
                 <Crest team={teamById.get(champion)} className="h-9 w-9" />
               </div>
             ) : (
-              <div className="mt-1 text-sm text-blue-100/70">{es ? 'Sin elegir' : 'Not picked'}</div>
+              <div className="mt-1 text-sm text-blue-100/70">{peer && final && !isLocked(final) ? (es ? 'Oculto por ahora' : 'Hidden for now') : (es ? 'Sin elegir' : 'Not picked')}</div>
             )}
             {anyDecided && <div className="mt-1 text-sm font-bold text-amber-300">{points} pts</div>}
           </div>
@@ -262,7 +272,7 @@ export function UclBracket({ bracket, comparison, teams, locale }: {
                 status={statusOf(tie)} locked={isLocked(tie)} hidden={!!peer && !isLocked(tie)}
                 canPick={canPick(tie)} onPick={(id) => choose(tie.number, id)}
                 name={name} slotLabel={slotLabel} teamById={teamById} popularity={popularity} day={day}
-                lockLabel={fmt(tieLockMs(tie, deadlineMs), { weekday: 'short', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' }) + ' ET'}
+                lockLabel={lockText(tieLockMs(tie, deadlineMs))}
               />
             ))}
           </div>
@@ -309,11 +319,11 @@ function TieCard({ tie, es, sides, pick, status, locked, hidden, canPick, onPick
   const real = !!tie.deciding.homeTeamId && !!tie.deciding.awayTeamId;
   const known = !!sides.home && !!sides.away;
   // The team you sent through here isn't in this tie any more.
-  const lost = pick && known && pick !== sides.home && pick !== sides.away && status !== 'hit' ? pick : null;
+  const lost = pick && (known || locked) && pick !== sides.home && pick !== sides.away && status !== 'hit' ? pick : null;
 
   const footer = hidden ? (es ? 'Su elección se ve cuando cierre el cruce' : 'Their pick shows once this tie locks')
     : locked ? null
-    : canPick ? (real ? `${es ? 'Cierra' : 'Locks'} ${lockLabel}` : (es ? 'Según tus elecciones. Se puede cambiar.' : 'Based on your picks. You can change it.'))
+    : canPick ? `${es ? 'Cierra' : 'Locks'} ${lockLabel}`
     : [tie.homeRef, tie.awayRef].some((r) => !feederOf(r)) ? (es ? 'Se abre con el sorteo' : 'Opens after the draw')
     : (es ? 'Primero elige la ronda anterior' : 'Pick the previous round first');
 

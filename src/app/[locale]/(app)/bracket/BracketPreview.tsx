@@ -67,8 +67,8 @@ export function BracketPreview({ locale }: { locale: Locale }) {
         </ol>
         <footer className="border-t border-border/50 px-4 py-3 text-xs text-muted-foreground">
           {es
-            ? 'Se acumula: un equipo que pones campeón y gana vale 4+8+16+30+55 = 113 pts él solo. Cada eliminatoria se cierra 15 min antes de su partido de ida.'
-            : 'It stacks: a team you call champion that wins is worth 4+8+16+30+55 = 113 pts on its own. Each tie locks 15 min before its first leg.'}
+            ? 'Se acumula: un equipo que pones campeón y gana vale 4+8+16+30+55 = 113 pts él solo. Cada play-off se cierra 15 min antes de su partido de ida; el resto de la llave, hasta el campeón, se cierra de una vez 15 min antes del primer partido de octavos.'
+            : 'It stacks: a team you call champion that wins is worth 4+8+16+30+55 = 113 pts on its own. Each play-off tie locks 15 min before its first leg; the rest, champion included, locks all at once 15 min before the first round of 16 game.'}
         </footer>
       </section>
 
